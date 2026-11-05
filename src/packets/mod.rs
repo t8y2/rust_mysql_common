@@ -598,7 +598,7 @@ impl OkPacketKind for CommonOkPacket {
                         RawBytes::default()
                     };
                 (info, session_state_info)
-            } else if !buf.is_empty() && buf.0[0] > 0 {
+            } else if !buf.is_empty() {
                 // The `info` field is a `string<EOF>` according to the MySQL Internals
                 // Manual, but actually it's a `string<lenenc>`.
                 // SEE: sql/protocol_classics.cc `net_send_ok`
@@ -4797,6 +4797,7 @@ mod test {
     #[test]
     fn should_parse_ok_packet() {
         const PLAIN_OK: &[u8] = b"\x00\x01\x00\x02\x00\x00\x00";
+        const EMPTY_INFO_OK: &[u8] = b"\x00\x00\x00\x02\x00\x00\x00\x00";
         const RESULT_SET_TERMINATOR: &[u8] = &[
             0xfe, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x42, 0x52, 0x65, 0x61, 0x64, 0x20, 0x31,
             0x20, 0x72, 0x6f, 0x77, 0x73, 0x2c, 0x20, 0x31, 0x2e, 0x30, 0x30, 0x20, 0x42, 0x20,
@@ -4836,6 +4837,16 @@ mod test {
         assert_eq!(ok_packet.warnings(), 0);
         assert_eq!(ok_packet.info_ref(), None);
         assert_eq!(ok_packet.session_state_info_ref(), None);
+
+        let mut empty_info = ParseBuf(EMPTY_INFO_OK);
+        let ok_packet: OkPacket<'_> = OkPacketDeserializer::<CommonOkPacket>::deserialize(
+            CapabilityFlags::CLIENT_DEPRECATE_EOF,
+            &mut empty_info,
+        )
+        .unwrap()
+        .into();
+        assert!(empty_info.is_empty());
+        assert_eq!(ok_packet.info_ref(), None);
 
         let ok_packet: OkPacket<'_> = OkPacketDeserializer::<CommonOkPacket>::deserialize(
             CapabilityFlags::CLIENT_SESSION_TRACK,
