@@ -1555,6 +1555,15 @@ impl<'de> MyDeserialize<'de> for HandshakePacket<'de> {
         let mut scramble_2 = None;
         if capabilities_1.0 & CapabilityFlags::CLIENT_SECURE_CONNECTION.bits() > 0 {
             let len = max(13, auth_plugin_data_len.0 as i8 - 8) as usize;
+            // Allow an omitted trailing NUL only for a complete legacy challenge.
+            let len = if capabilities_2.0 & CapabilityFlags::CLIENT_PLUGIN_AUTH.bits() == 0
+                && matches!(auth_plugin_data_len.0, 0 | 21)
+                && buf.len() == 12
+            {
+                12
+            } else {
+                len
+            };
             scramble_2 = buf.parse(len).map(Some)?;
         }
         let mut auth_plugin_name = None;
@@ -4628,6 +4637,23 @@ mod test {
                                 \x00\x2b\x79\x44\x26\x2f\x5a\x5a\x33\x30\x35\x5a\x47\x00\x6d\x79\
                                 \x73\x71\x6c\x5f\x6e\x61\x74\x69\x76\x65\x5f\x70\x61\x73\x73\x77\
                                 \x6f\x72\x64\x00";
+
+        // Adapt the legacy greeting with and without a declared challenge length.
+        let fixed = HSP.len() - 13;
+        for declared_len in [0, 21] {
+            let mut legacy = HSP[..HSP.len() - 1].to_vec();
+            legacy[fixed - 11] = declared_len;
+            let parsed = HandshakePacket::deserialize((), &mut ParseBuf(&legacy)).unwrap();
+            assert_eq!(parsed.nonce(), b"dvH@I-CJ*4d|cZwk4^]:");
+            assert!(parsed.auth_plugin_name_ref().is_none());
+
+            // Never relax the size check when plugin auth is advertised.
+            legacy[fixed - 13] |= 0x08;
+            assert!(HandshakePacket::deserialize((), &mut ParseBuf(&legacy)).is_err());
+            legacy[fixed - 13] &= !0x08;
+            legacy.pop();
+            assert!(HandshakePacket::deserialize((), &mut ParseBuf(&legacy)).is_err());
+        }
 
         let hsp = HandshakePacket::deserialize((), &mut ParseBuf(HSP)).unwrap();
         assert_eq!(hsp.protocol_version(), 0x0a);
